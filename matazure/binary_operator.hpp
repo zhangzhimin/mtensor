@@ -2,268 +2,146 @@
 
 #include <matazure/common.hpp>
 
-namespace matazure{
+namespace matazure {
+namespace internal {
 
-#define __MATAZURE_LINEAR_ACCESS_TENSOR_BINARY_OPERATOR(name, op) \
-template <typename _T1, typename _T2> \
-struct name { \
-private: \
-	_T1 x1_; \
-	_T2 x2_; \
-\
-public:\
-	MATAZURE_STATIC_ASSERT_DIM_MATCHED(_T1, _T2); \
-	MATAZURE_STATIC_ASSERT_VALUE_TYPE_MATCHED(_T1, _T2); \
-\
-	MATAZURE_GENERAL name(_T1 x1, _T2 x2) : x1_(x1), x2_(x2) {} \
-\
-	MATAZURE_GENERAL auto operator ()(int_t i) const->decltype(this->x1_[i] op this->x2_[i]){ \
-		return x1_[i] op x2_[i]; \
-	} \
+template <typename _Value>
+struct scalar_operand {
+	typedef decay_t<_Value> value_type;
+
+	MATAZURE_GENERAL explicit scalar_operand(_Value value) : value_(value) {}
+
+	template <typename _Index>
+	MATAZURE_GENERAL value_type operator[](_Index) const {
+		return value_;
+	}
+
+private:
+	value_type value_;
 };
 
-#define __MATAZURE_array_indexENSOR_BINARY_OPERATOR(name, op) \
-template <typename _T1, typename _T2> \
-struct name { \
-private: \
-	_T1 x1_; \
-	_T2 x2_; \
-\
-public:\
-	MATAZURE_STATIC_ASSERT_DIM_MATCHED(_T1, _T2); \
-	MATAZURE_STATIC_ASSERT_VALUE_TYPE_MATCHED(_T1, _T2); \
-	MATAZURE_GENERAL name(_T1 x1, _T2 x2) : x1_(x1), x2_(x2) {} \
-\
-	MATAZURE_GENERAL auto operator ()(const pointi<_T1::rank> &idx) const->decltype(this->x1_[idx] op this->x2_[idx]){ \
-		return x1_[idx] op x2_[idx]; \
-	} \
+template <typename _Access, int_t _Rank, typename _Lhs, typename _Rhs, typename _Op>
+struct binary_elementwise_op;
+
+template <int_t _Rank, typename _Lhs, typename _Rhs, typename _Op>
+struct binary_elementwise_op<linear_index, _Rank, _Lhs, _Rhs, _Op> {
+private:
+	_Lhs lhs_;
+	_Rhs rhs_;
+
+public:
+	MATAZURE_GENERAL binary_elementwise_op(_Lhs lhs, _Rhs rhs) :
+		lhs_(lhs), rhs_(rhs)
+	{ }
+
+	MATAZURE_GENERAL auto operator()(int_t i) const -> decltype(_Op{}(this->lhs_[i], this->rhs_[i])) {
+		return _Op{}(lhs_[i], rhs_[i]);
+	}
 };
 
-#define __MATAZURE_LINEAR_ACCESS_TENSOR_WITH_VALUE_BINARY_OPERATOR(name, op) \
-template <typename _T> \
-struct name { \
-private: \
-	typedef typename _T::value_type value_type; \
-\
-	_T x_; \
-	value_type v_; \
-\
-public:\
-	name(_T x, value_type v) : x_(x), v_(v) {} \
-\
-MATAZURE_GENERAL auto operator()(int_t i) const->decltype(this->x_[i] op this->v_){ \
-		return x_[i] op v_; \
-	} \
-\
+template <int_t _Rank, typename _Lhs, typename _Rhs, typename _Op>
+struct binary_elementwise_op<array_index, _Rank, _Lhs, _Rhs, _Op> {
+private:
+	_Lhs lhs_;
+	_Rhs rhs_;
+
+public:
+	MATAZURE_GENERAL binary_elementwise_op(_Lhs lhs, _Rhs rhs) :
+		lhs_(lhs), rhs_(rhs)
+	{ }
+
+	MATAZURE_GENERAL auto operator()(pointi<_Rank> idx) const -> decltype(_Op{}(this->lhs_[idx], this->rhs_[idx])) {
+		return _Op{}(lhs_[idx], rhs_[idx]);
+	}
 };
 
-#define __MATAZURE_array_indexENSOR_WITH_VALUE_BINARY_OPERATOR(name, op) \
-template <typename _T> \
-struct name { \
-private: \
-	typedef typename _T::value_type value_type; \
-\
-	_T x_; \
-	value_type v_; \
-\
-public:\
-	name(_T x, value_type v) : x_(x), v_(v) {} \
-\
-	MATAZURE_GENERAL auto operator ()(const pointi<_T::rank> &idx) const->decltype(this->x_[idx] op this->v_){ \
-		return x_[idx] op v_; \
-	} \
-};
+template <typename ..._Tensors>
+using expression_access = conditional_t<are_linear_access<_Tensors...>::value, linear_index, array_index>;
 
-#define __MATAZURE_VALUE_WITH_LINEAR_ACCESS_TENSOR_BINARY_OPERATOR(name, op) \
-template <typename _T> \
-struct name { \
-private: \
-	typedef typename _T::value_type value_type; \
-\
-	value_type v_; \
-	_T x_; \
-\
-public: \
-	name(value_type v, _T x) : v_(v), x_(x) {} \
-\
-	MATAZURE_GENERAL auto operator ()(const int_t &i) const->decltype((this->_v) op (this->x_[i])){ \
-		return  v_ op x_[i]; \
-	} \
-};
+template <typename ..._Tensors>
+using expression_memory_tag = conditional_t<are_device_memory<_Tensors...>::value, device_tag, host_tag>;
 
-#define __MATAZURE_VALUE_WITH_array_indexENSOR_BINARY_OPERATOR(name, op) \
-template <typename _T> \
-struct name { \
-private: \
-	typedef typename _T::value_type value_type; \
-\
-	value_type v_; \
-	_T x_; \
-\
-public:\
-	name(_T x, value_type v) : v_(v), x_(x) {} \
-\
-	MATAZURE_GENERAL auto operator ()(const pointi<_T::rank> &idx) const->decltype(this->v_ op this->x_[idx]){ \
-		return v_ op x_[idx]; \
-	} \
-\
-};
+template <typename _Op, typename _TS1, typename _TS2>
+inline auto make_binary_expression(const tensor_expression<_TS1> &e_lhs, const tensor_expression<_TS2> &e_rhs) {
+	MATAZURE_STATIC_ASSERT_DIM_MATCHED(_TS1, _TS2);
+	MATAZURE_STATIC_ASSERT_VALUE_TYPE_MATCHED(_TS1, _TS2);
+	static_assert(none_device_memory<_TS1, _TS2>::value || are_device_memory<_TS1, _TS2>::value,
+		"can not operate tensors on different memory types");
 
-//host tensor operations
-#define TENSOR_BINARY_OPERATOR(name, op) \
-__MATAZURE_LINEAR_ACCESS_TENSOR_BINARY_OPERATOR(__##name##_linear_access_tensor__, op) \
-template <typename _TS1, typename _TS2> \
-inline enable_if_t< none_device_memory<_TS1, _TS2>::value && are_linear_access<_TS1, _TS2>::value, lambda_tensor<_TS1::rank, __##name##_linear_access_tensor__<_TS1, _TS2>>> operator op(const tensor_expression<_TS1> &e_lhs, const tensor_expression<_TS2> &e_rhs) { \
-	return make_lambda(e_lhs().shape(), __##name##_linear_access_tensor__<_TS1, _TS2>(e_lhs(), e_rhs()), host_tag{}); \
-} \
-__MATAZURE_array_indexENSOR_BINARY_OPERATOR(__##name##_array_indexensor__, op) \
-template <typename _TS1, typename _TS2> \
-inline enable_if_t< none_device_memory<_TS1, _TS2>::value && !are_linear_access<_TS1, _TS2>::value, lambda_tensor<_TS1::rank, __##name##_array_indexensor__<_TS1, _TS2>>> operator op(const tensor_expression<_TS1> &e_lhs, const tensor_expression<_TS2> &e_rhs) { \
-	return make_lambda(e_lhs().shape(), __##name##_array_indexensor__<_TS1, _TS2>(e_lhs(), e_rhs())); \
+	typedef expression_access<_TS1, _TS2> access_type;
+	typedef binary_elementwise_op<access_type, _TS1::rank, _TS1, _TS2, _Op> functor_type;
+	return make_lambda(e_lhs().shape(), functor_type(e_lhs(), e_rhs()), expression_memory_tag<_TS1, _TS2>{});
 }
 
-#define TENSOR_WITH_VALUE_BINARY_OPERATOR(name, op) \
-__MATAZURE_LINEAR_ACCESS_TENSOR_WITH_VALUE_BINARY_OPERATOR(__##name##_linear_access_tensor_with_value__, op) \
-\
-template <typename _TS> \
-inline enable_if_t< none_device_memory<_TS>::value && are_linear_access<_TS>::value, lambda_tensor<_TS::rank, __##name##_linear_access_tensor_with_value__<_TS>>> operator op(const tensor_expression<_TS> &e_ts, typename _TS::value_type v) { \
-	return make_lambda(e_ts().shape(), __##name##_linear_access_tensor_with_value__<_TS>(e_ts(), v)); \
-} \
-\
-__MATAZURE_VALUE_WITH_LINEAR_ACCESS_TENSOR_BINARY_OPERATOR(__##name##_value_with_linear_access_tensor__, op) \
-template <typename _TS> \
-inline enable_if_t< none_device_memory<_TS>::value && are_linear_access<_TS>::value, lambda_tensor<_TS::rank, __##name##_value_with_linear_access_tensor__<_TS>>> operator op(typename _TS::value_type v, const tensor_expression<_TS> &e_ts) { \
-	return make_lambda(e_ts().shape(), __##name##_value_with_linear_access_tensor__<_TS>(v, e_ts())); \
-} \
-\
-__MATAZURE_array_indexENSOR_WITH_VALUE_BINARY_OPERATOR(__##name##_array_indexensor_with_value__, op) \
-template <typename _TS> \
-inline enable_if_t< none_device_memory<_TS>::value && !are_linear_access<_TS>::value, lambda_tensor<_TS::rank, __##name##_array_indexensor_with_value__<_TS>>> operator op(const tensor_expression<_TS> &e_ts, typename _TS::value_type v) { \
-	return make_lambda(e_ts().shape(), __##name##_array_indexensor_with_value__<_TS>(e_ts(), v)); \
-}\
-\
-__MATAZURE_VALUE_WITH_array_indexENSOR_BINARY_OPERATOR(__##name##_value_with_array_indexensor__, op) \
-template <typename _TS> \
-inline enable_if_t< none_device_memory<_TS>::value && !are_linear_access<_TS>::value, lambda_tensor<_TS::rank, __##name##_value_with_array_indexensor__<_TS>>> operator op(typename _TS::value_type v, const tensor_expression<_TS> &e_ts) { \
-	return make_lambda(e_ts().shape(), __##name##_value_with_array_indexensor__<_TS>(v, e_ts())); \
+template <typename _Op, typename _TS>
+inline auto make_tensor_value_expression(const tensor_expression<_TS> &e_ts, typename _TS::value_type value) {
+	typedef scalar_operand<typename _TS::value_type> scalar_type;
+	typedef expression_access<_TS> access_type;
+	typedef binary_elementwise_op<access_type, _TS::rank, _TS, scalar_type, _Op> functor_type;
+	return make_lambda(e_ts().shape(), functor_type(e_ts(), scalar_type(value)), expression_memory_tag<_TS>{});
 }
 
-//device tensor operations
-#define CU_TENSOR_BINARY_OPERATOR(name, op) \
-template <typename _TS1, typename _TS2> \
-inline enable_if_t<are_device_memory<_TS1, _TS2>::value && are_linear_access<_TS1, _TS2>::value, cuda::general_lambda_tensor<_TS1::rank, __##name##_linear_access_tensor__<_TS1, _TS2>>> operator op(const tensor_expression<_TS1> &e_lhs, const tensor_expression<_TS2> &e_rhs) { \
-	return make_lambda(e_lhs().shape(), __##name##_linear_access_tensor__<_TS1, _TS2>(e_lhs(), e_rhs()), device_tag{}); \
+template <typename _Op, typename _TS>
+inline auto make_value_tensor_expression(typename _TS::value_type value, const tensor_expression<_TS> &e_ts) {
+	typedef scalar_operand<typename _TS::value_type> scalar_type;
+	typedef expression_access<_TS> access_type;
+	typedef binary_elementwise_op<access_type, _TS::rank, scalar_type, _TS, _Op> functor_type;
+	return make_lambda(e_ts().shape(), functor_type(scalar_type(value), e_ts()), expression_memory_tag<_TS>{});
+}
+
+}
+
+#define MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(name, op) \
+namespace internal { \
+struct name##_binary_op { \
+	template <typename _Lhs, typename _Rhs> \
+	MATAZURE_GENERAL auto operator()(const _Lhs &lhs, const _Rhs &rhs) const -> decltype(lhs op rhs) { \
+		return lhs op rhs; \
+	} \
+}; \
 } \
 template <typename _TS1, typename _TS2> \
-inline enable_if_t< are_device_memory<_TS1, _TS2>::value && !are_linear_access<_TS1, _TS2>::value, cuda::general_lambda_tensor<_TS1::rank, __##name##_array_indexensor__<_TS1, _TS2>>> operator op(const tensor_expression<_TS1> &e_lhs, const tensor_expression<_TS2> &e_rhs) { \
-	return make_lambda(e_lhs().shape(), __##name##_array_indexensor__<_TS1, _TS2>(e_lhs(), e_rhs()), device_tag{}); \
+inline auto operator op(const tensor_expression<_TS1> &e_lhs, const tensor_expression<_TS2> &e_rhs) \
+	-> decltype(internal::make_binary_expression<internal::name##_binary_op>(e_lhs, e_rhs)) { \
+	return internal::make_binary_expression<internal::name##_binary_op>(e_lhs, e_rhs); \
+} \
+template <typename _TS> \
+inline auto operator op(const tensor_expression<_TS> &e_ts, typename _TS::value_type value) \
+	-> decltype(internal::make_tensor_value_expression<internal::name##_binary_op>(e_ts, value)) { \
+	return internal::make_tensor_value_expression<internal::name##_binary_op>(e_ts, value); \
+} \
+template <typename _TS> \
+inline auto operator op(typename _TS::value_type value, const tensor_expression<_TS> &e_ts) \
+	-> decltype(internal::make_value_tensor_expression<internal::name##_binary_op>(value, e_ts)) { \
+	return internal::make_value_tensor_expression<internal::name##_binary_op>(value, e_ts); \
 }
 
-#define CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(name, op) \
-\
-template <typename _TS> \
-inline enable_if_t< are_device_memory<_TS>::value && are_linear_access<_TS>::value, cuda::general_lambda_tensor<_TS::rank, __##name##_linear_access_tensor_with_value__<_TS>>> operator op(const tensor_expression<_TS> &e_ts, typename _TS::value_type v) { \
-	return make_lambda(e_ts().shape(), __##name##_linear_access_tensor_with_value__<_TS>(e_ts(), v), device_tag{}); \
-} \
-\
-template <typename _TS> \
-inline enable_if_t< are_device_memory<_TS>::value && are_linear_access<_TS>::value, cuda::general_lambda_tensor<_TS::rank, __##name##_value_with_linear_access_tensor__<_TS>>> operator op(typename _TS::value_type v, const tensor_expression<_TS> &e_ts) { \
-	return make_lambda(e_ts().shape(), __##name##_value_with_linear_access_tensor__<_TS>(v, e_ts()), device_tag{}); \
-} \
-\
-template <typename _TS> \
-inline enable_if_t< are_device_memory<_TS>::value && !are_linear_access<_TS>::value, cuda::general_lambda_tensor<_TS::rank, __##name##_array_indexensor_with_value__<_TS>>> operator op(const tensor_expression<_TS> &e_ts, typename _TS::value_type v) { \
-	return make_lambda(e_ts().shape(), __##name##_array_indexensor_with_value__<_TS>(e_ts(), v), device_tag{}); \
-}\
-\
-template <typename _TS> \
-inline enable_if_t< are_device_memory<_TS>::value && !are_linear_access<_TS>::value, cuda::general_lambda_tensor<_TS::rank, __##name##_value_with_array_indexensor__<_TS>>> operator op(typename _TS::value_type v, const tensor_expression<_TS> &e_ts) { \
-	return make_lambda(e_ts().shape(), __##name##_value_with_array_indexensor__<_TS>(v, e_ts()), device_tag{}); \
-}
+// Arithmetic
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(add, +)
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(sub, -)
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(mul, *)
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(div, /)
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(mod, %)
 
-//Arithmetic
-TENSOR_BINARY_OPERATOR(add, +)
-TENSOR_BINARY_OPERATOR(sub, -)
-TENSOR_BINARY_OPERATOR(mul, *)
-TENSOR_BINARY_OPERATOR(div, / )
-TENSOR_BINARY_OPERATOR(mod, %)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(add, +)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(sub, -)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(mul, *)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(div, /)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(mod, %)
-//Bit
-TENSOR_BINARY_OPERATOR(left_shift, <<)
-TENSOR_BINARY_OPERATOR(right_shift, >>)
-TENSOR_BINARY_OPERATOR(bit_or, |)
-TENSOR_BINARY_OPERATOR(bit_and, &)
-TENSOR_BINARY_OPERATOR(bit_xor, ^)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(left_shift, <<)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(right_shift, >>)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(bit_or, |)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(bit_and, &)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(bit_xor, ^)
-//Logic
-TENSOR_BINARY_OPERATOR(or , ||)
-TENSOR_BINARY_OPERATOR(and, &&)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(or , ||)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(and, &&)
-//Compapre
-TENSOR_BINARY_OPERATOR(gt, >)
-TENSOR_BINARY_OPERATOR(lt, <)
-TENSOR_BINARY_OPERATOR(ge, >=)
-TENSOR_BINARY_OPERATOR(le, <=)
-TENSOR_BINARY_OPERATOR(equal, ==)
-TENSOR_BINARY_OPERATOR(not_equal, !=)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(gt, >)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(lt, <)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(ge, >=)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(le, <=)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(equal, ==)
-TENSOR_WITH_VALUE_BINARY_OPERATOR(not_equal, !=)
+// Bit
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(left_shift, <<)
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(right_shift, >>)
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(bit_or, |)
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(bit_and, &)
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(bit_xor, ^)
 
-#ifdef MATAZURE_CUDA
-//Arithmetic
-CU_TENSOR_BINARY_OPERATOR(add, +)
-CU_TENSOR_BINARY_OPERATOR(sub, -)
-CU_TENSOR_BINARY_OPERATOR(mul, *)
-CU_TENSOR_BINARY_OPERATOR(div, /)
-CU_TENSOR_BINARY_OPERATOR(mod, %)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(add, +)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(sub, -)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(mul, *)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(div, /)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(mod, %)
-//Bit
-CU_TENSOR_BINARY_OPERATOR(left_shift, <<)
-CU_TENSOR_BINARY_OPERATOR(right_shift, >>)
-CU_TENSOR_BINARY_OPERATOR(bit_or, |)
-CU_TENSOR_BINARY_OPERATOR(bit_and, &)
-CU_TENSOR_BINARY_OPERATOR(bit_xor, ^)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(left_shift, <<)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(right_shift, >>)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(bit_or, |)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(bit_and, &)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(bit_xor, ^)
-//Logic
-CU_TENSOR_BINARY_OPERATOR(or , ||)
-CU_TENSOR_BINARY_OPERATOR(and, &&)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(or , ||)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(and, &&)
-//Compapre
-CU_TENSOR_BINARY_OPERATOR(gt, >)
-CU_TENSOR_BINARY_OPERATOR(lt, <)
-CU_TENSOR_BINARY_OPERATOR(ge, >=)
-CU_TENSOR_BINARY_OPERATOR(le, <=)
-CU_TENSOR_BINARY_OPERATOR(equal, ==)
-CU_TENSOR_BINARY_OPERATOR(not_equal, !=)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(gt, >)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(lt, <)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(ge, >=)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(le, <=)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(equal, ==)
-CU_TENSOR_WITH_VALUE_BINARY_OPERATOR(not_equal, !=)
+// Logic
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(logical_or, ||)
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(logical_and, &&)
 
-#endif
+// Compare
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(gt, >)
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(lt, <)
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(ge, >=)
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(le, <=)
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(equal, ==)
+MATAZURE_DEFINE_ELEMENTWISE_OPERATOR(not_equal, !=)
+
+#undef MATAZURE_DEFINE_ELEMENTWISE_OPERATOR
 
 }
