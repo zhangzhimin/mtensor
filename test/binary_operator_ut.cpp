@@ -35,6 +35,20 @@ TEST(BinaryOperatorTest, ArrayTensorAndReverseScalarOperations) {
 	EXPECT_EQ(8, reverse_shift[idx]);
 }
 
+
+TEST(BinaryOperatorTest, LogicalOperatorsShortCircuit) {
+	tensor<int, 1> zero(4);
+	tensor<int, 1> one(4);
+	fill(zero, 0);
+	fill(one, 1);
+
+	auto and_result = (zero && (1 / zero)).persist();
+	auto or_result = (one || (1 / zero)).persist();
+
+	EXPECT_FALSE(and_result[0]);
+	EXPECT_TRUE(or_result[0]);
+}
+
 TEST(BinaryOperatorTest, PointValueOperations) {
 	typedef point<byte, 3> rgb;
 

@@ -20,6 +20,36 @@ private:
 	value_type value_;
 };
 
+struct logical_and_binary_op;
+struct logical_or_binary_op;
+
+template <typename _Op>
+struct binary_invoker {
+	template <typename _Lhs, typename _Rhs, typename _Index>
+	MATAZURE_GENERAL static auto apply(const _Lhs &lhs, const _Rhs &rhs, const _Index &index)
+		-> decltype(_Op{}(lhs[index], rhs[index])) {
+		return _Op{}(lhs[index], rhs[index]);
+	}
+};
+
+template <>
+struct binary_invoker<logical_and_binary_op> {
+	template <typename _Lhs, typename _Rhs, typename _Index>
+	MATAZURE_GENERAL static auto apply(const _Lhs &lhs, const _Rhs &rhs, const _Index &index)
+		-> decltype(lhs[index] && rhs[index]) {
+		return lhs[index] && rhs[index];
+	}
+};
+
+template <>
+struct binary_invoker<logical_or_binary_op> {
+	template <typename _Lhs, typename _Rhs, typename _Index>
+	MATAZURE_GENERAL static auto apply(const _Lhs &lhs, const _Rhs &rhs, const _Index &index)
+		-> decltype(lhs[index] || rhs[index]) {
+		return lhs[index] || rhs[index];
+	}
+};
+
 template <typename _Access, int_t _Rank, typename _Lhs, typename _Rhs, typename _Op>
 struct binary_elementwise_op;
 
@@ -34,8 +64,8 @@ public:
 		lhs_(lhs), rhs_(rhs)
 	{ }
 
-	MATAZURE_GENERAL auto operator()(int_t i) const -> decltype(_Op{}(this->lhs_[i], this->rhs_[i])) {
-		return _Op{}(lhs_[i], rhs_[i]);
+	MATAZURE_GENERAL auto operator()(int_t i) const -> decltype(binary_invoker<_Op>::apply(this->lhs_, this->rhs_, i)) {
+		return binary_invoker<_Op>::apply(lhs_, rhs_, i);
 	}
 };
 
@@ -50,8 +80,8 @@ public:
 		lhs_(lhs), rhs_(rhs)
 	{ }
 
-	MATAZURE_GENERAL auto operator()(pointi<_Rank> idx) const -> decltype(_Op{}(this->lhs_[idx], this->rhs_[idx])) {
-		return _Op{}(lhs_[idx], rhs_[idx]);
+	MATAZURE_GENERAL auto operator()(pointi<_Rank> idx) const -> decltype(binary_invoker<_Op>::apply(this->lhs_, this->rhs_, idx)) {
+		return binary_invoker<_Op>::apply(lhs_, rhs_, idx);
 	}
 };
 
