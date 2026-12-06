@@ -12,7 +12,7 @@ struct scalar_operand {
 	MATAZURE_GENERAL explicit scalar_operand(_Value value) : value_(value) {}
 
 	template <typename _Index>
-	MATAZURE_GENERAL value_type operator[](_Index) const {
+	MATAZURE_GENERAL const value_type &operator[](_Index) const {
 		return value_;
 	}
 
